@@ -7,11 +7,12 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web",
-    "typecheck": "tsc --noEmit"
+    "web": "expo start --web"
   },
   "dependencies": {
     "expo": "~57.0.29",
+    "expo-constants": "~57.0.25",
+    "expo-linking": "~57.0.14",
     "expo-router": "~57.0.32",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
@@ -20,9 +21,5 @@
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.23.0",
     "react-native-web": "~0.21.0"
-  },
-  "devDependencies": {
-    "@types/react": "~19.2.0",
-    "typescript": "~5.9.2"
   }
 }

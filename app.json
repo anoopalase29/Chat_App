@@ -6,9 +6,15 @@
     "scheme": "chatapp",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "plugins": ["expo-router"],
-    "experiments": { "typedRoutes": true },
-    "ios": { "supportsTablet": true, "bundleIdentifier": "com.anoopalase29.chatapp" },
-    "android": { "package": "com.anoopalase29.chatapp" }
+    "plugins": [
+      "expo-router"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.anoopalase29.chatapp"
+    },
+    "android": {
+      "package": "com.anoopalase29.chatapp"
+    }
   }
 }
