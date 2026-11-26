@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Chat App",
+    "slug": "chat-app",
+    "version": "1.0.0",
+    "scheme": "chatapp",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": ["expo-router"],
+    "experiments": { "typedRoutes": true },
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.anoopalase29.chatapp" },
+    "android": { "package": "com.anoopalase29.chatapp" }
+  }
+}
