@@ -14,12 +14,14 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
+  const [formNotice, setFormNotice] = useState('');
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit() {
     const nextErrors = validateLogin(email, password);
     setErrors(nextErrors);
     setFormError('');
+    setFormNotice('');
     if (Object.values(nextErrors).some(Boolean)) return;
 
     setLoading(true);
@@ -34,6 +36,7 @@ export default function LoginScreen() {
 
   async function handleForgotPassword() {
     setFormError('');
+    setFormNotice('');
     if (!isValidEmail(email)) {
       setErrors((current) => ({ ...current, email: 'Enter your email above to reset your password.' }));
       return;
@@ -41,7 +44,7 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       await sendPasswordReset(email.trim());
-      setFormError('If an account exists for this email, a reset link will be sent.');
+      setFormNotice('If an account exists for this email, a reset link will be sent.');
     } catch (error) {
       setFormError(error?.message || 'Unable to request a password reset.');
     } finally {
@@ -53,12 +56,14 @@ export default function LoginScreen() {
     setEmail(value);
     setErrors((current) => ({ ...current, email: '' }));
     setFormError('');
+    setFormNotice('');
   }
 
   function updatePassword(value) {
     setPassword(value);
     setErrors((current) => ({ ...current, password: '' }));
     setFormError('');
+    setFormNotice('');
   }
 
   return (
@@ -80,6 +85,7 @@ export default function LoginScreen() {
               <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '700' }}>Forgot password?</Text>
             </Pressable>
             {formError ? <Text accessibilityRole="alert" style={[styles.formError, { color: colors.error }]}>{formError}</Text> : null}
+            {formNotice ? <Text accessibilityRole="status" style={[styles.formError, { color: colors.success }]}>{formNotice}</Text> : null}
             <Button title="Sign in" loading={loading} onPress={handleSubmit} />
             <Text style={[styles.footer, { color: colors.textSecondary }]}>New to Chat App? <Link href="/(auth)/register" style={{ color: colors.primary, fontWeight: '700' }}>Create an account</Link></Text>
           </View>

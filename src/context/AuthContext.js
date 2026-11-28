@@ -1,21 +1,59 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth, isFirebaseConfigured } from '../services/firebase';
+import {
+  createAccount,
+  mapFirebaseUser,
+  requestPasswordReset,
+  signInWithEmail,
+  signOutCurrentUser,
+} from '../services/authService';
 
 const AuthContext = createContext(null);
 
-function unavailableAction() {
-  return Promise.reject(new Error('Firebase authentication is not configured yet.'));
-}
-
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setLoading(false);
+      return undefined;
+    }
+
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (firebaseUser) => {
+        setUser(mapFirebaseUser(firebaseUser));
+        setLoading(false);
+      },
+      () => {
+        setUser(null);
+        setLoading(false);
+      },
+    );
+
+    return unsubscribe;
+  }, []);
+
   const value = useMemo(() => ({
     user,
     loading,
-    setUser,
-    signIn: unavailableAction,
-    createAccount: unavailableAction,
-    sendPasswordReset: unavailableAction,
+    signIn: async (email, password) => {
+      const nextUser = await signInWithEmail(email, password);
+      setUser(nextUser);
+      return nextUser;
+    },
+    createAccount: async (account) => {
+      const nextUser = await createAccount(account);
+      setUser(nextUser);
+      return nextUser;
+    },
+    sendPasswordReset: requestPasswordReset,
+    signOut: async () => {
+      await signOutCurrentUser();
+      setUser(null);
+    },
   }), [user, loading]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
