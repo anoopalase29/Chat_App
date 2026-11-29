@@ -1,5 +1,5 @@
 import { updateProfile } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, endAt, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAt } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadString } from 'firebase/storage';
 import { auth, db, firebaseApp, storage } from './firebase';
 
@@ -23,11 +23,40 @@ export async function createUserProfile(user) {
   await setDoc(profileRef, {
     uid: user.uid,
     name: user.name,
+    nameLower: user.name.trim().toLowerCase(),
     email: user.email,
+    emailLower: user.email.trim().toLowerCase(),
     photoURL: user.photoURL || null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function ensureUserProfile(user) {
+  requireUserServices();
+  const profileRef = getProfileRef(user.uid);
+  const snapshot = await getDoc(profileRef);
+  if (!snapshot.exists()) {
+    await createUserProfile(user);
+    return;
+  }
+
+  const current = snapshot.data();
+  const name = current.name || user.name;
+  const email = current.email || user.email;
+  const needsSearchFields = !current.nameLower || !current.emailLower;
+  if (!needsSearchFields && current.uid === user.uid) return;
+
+  await setDoc(profileRef, {
+    uid: user.uid,
+    name,
+    nameLower: name.trim().toLowerCase(),
+    email,
+    emailLower: email.trim().toLowerCase(),
+    photoURL: current.photoURL || user.photoURL || null,
+    createdAt: current.createdAt || serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
 }
 
 export async function getUserProfile(uid) {
@@ -74,7 +103,9 @@ export async function saveUserProfile(uid, { name, photoAsset = null }) {
   await setDoc(profileRef, {
     uid,
     name: cleanName,
+    nameLower: cleanName.toLowerCase(),
     email: currentUser.email || existingProfile.email || '',
+    emailLower: (currentUser.email || existingProfile.email || '').toLowerCase(),
     photoURL,
     createdAt: existingProfile.createdAt || updatedAt,
     updatedAt,
@@ -84,7 +115,42 @@ export async function saveUserProfile(uid, { name, photoAsset = null }) {
     ...existingProfile,
     uid,
     name: cleanName,
+    nameLower: cleanName.toLowerCase(),
     email: currentUser.email || existingProfile.email || '',
+    emailLower: (currentUser.email || existingProfile.email || '').toLowerCase(),
     photoURL,
   };
+}
+
+export async function searchUsers(searchTerm, currentUserId) {
+  requireUserServices();
+  const prefix = String(searchTerm || '').trim().toLowerCase();
+  if (prefix.length < 2) return [];
+
+  const users = collection(db, 'users');
+  const makePrefixQuery = (field) => query(
+    users,
+    orderBy(field),
+    startAt(prefix),
+    endAt(`${prefix}\uf8ff`),
+    limit(20),
+  );
+  const [nameSnapshot, emailSnapshot] = await Promise.all([
+    getDocs(makePrefixQuery('nameLower')),
+    getDocs(makePrefixQuery('emailLower')),
+  ]);
+
+  const matches = new Map();
+  [...nameSnapshot.docs, ...emailSnapshot.docs].forEach((snapshot) => {
+    if (snapshot.id === currentUserId) return;
+    const data = snapshot.data();
+    matches.set(snapshot.id, {
+      uid: snapshot.id,
+      name: data.name || 'Chat App member',
+      email: data.email || '',
+      photoURL: data.photoURL || null,
+    });
+  });
+
+  return [...matches.values()].sort((first, second) => first.name.localeCompare(second.name)).slice(0, 20);
 }

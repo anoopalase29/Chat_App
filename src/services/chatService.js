@@ -1,4 +1,12 @@
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  runTransaction,
+  serverTimestamp,
+  where,
+} from 'firebase/firestore';
 import { db } from './firebase';
 
 function requireDatabase() {
@@ -36,6 +44,49 @@ export async function getUserConversations(uid) {
       unreadCount: Number(unreadCounts[uid] || 0),
     };
   }).sort((first, second) => getTime(second.lastMessageAt) - getTime(first.lastMessageAt));
+}
+
+export async function getOrCreateConversation(currentUser, otherUser) {
+  if (!currentUser?.uid || !otherUser?.uid) throw new Error('Both people must have an account to start a conversation.');
+  if (currentUser.uid === otherUser.uid) throw new Error('You can’t start a conversation with yourself.');
+
+  const database = requireDatabase();
+  const participants = [currentUser.uid, otherUser.uid].sort();
+  const [pairOwnerId, otherParticipantId] = participants;
+  const pairRef = doc(database, 'users', pairOwnerId, 'chatPairs', otherParticipantId);
+  const proposedChatRef = doc(collection(database, 'chats'));
+  const participantProfiles = {
+    [currentUser.uid]: { name: currentUser.name, photoURL: currentUser.photoURL || null },
+    [otherUser.uid]: { name: otherUser.name, photoURL: otherUser.photoURL || null },
+  };
+
+  return runTransaction(database, async (transaction) => {
+    const pairSnapshot = await transaction.get(pairRef);
+    if (pairSnapshot.exists()) {
+      const existingChatId = pairSnapshot.data().chatId;
+      if (typeof existingChatId !== 'string' || !existingChatId) {
+        throw new Error('This conversation could not be opened. Contact support if the issue continues.');
+      }
+      return { chatId: existingChatId, created: false };
+    }
+
+    const timestamp = serverTimestamp();
+    transaction.set(proposedChatRef, {
+      participants,
+      participantProfiles,
+      unreadCounts: { [currentUser.uid]: 0, [otherUser.uid]: 0 },
+      lastMessage: null,
+      lastMessageAt: timestamp,
+      createdBy: currentUser.uid,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    transaction.set(pairRef, {
+      chatId: proposedChatRef.id,
+      createdAt: timestamp,
+    });
+    return { chatId: proposedChatRef.id, created: true };
+  });
 }
 
 function getTime(value) {

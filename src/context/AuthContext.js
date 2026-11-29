@@ -8,6 +8,7 @@ import {
   signInWithEmail,
   signOutCurrentUser,
 } from '../services/authService';
+import { ensureUserProfile, getUserProfile } from '../services/userService';
 
 const AuthContext = createContext(null);
 
@@ -21,19 +22,42 @@ export function AuthProvider({ children }) {
       return undefined;
     }
 
+    let active = true;
     const unsubscribe = onAuthStateChanged(
       auth,
       (firebaseUser) => {
-        setUser(mapFirebaseUser(firebaseUser));
-        setLoading(false);
+        if (!firebaseUser) {
+          setUser(null);
+          setLoading(false);
+          return;
+        }
+        const mappedUser = mapFirebaseUser(firebaseUser);
+        ensureUserProfile(mappedUser)
+          .then(() => getUserProfile(mappedUser.uid))
+          .then((profile) => {
+            if (active) {
+              setUser(profile ? { ...mappedUser, name: profile.name || mappedUser.name, photoURL: profile.photoURL || null } : mappedUser);
+            }
+          })
+          .catch(() => {
+            if (active) setUser(mappedUser);
+          })
+          .finally(() => {
+            if (active) setLoading(false);
+          });
       },
       () => {
-        setUser(null);
-        setLoading(false);
+        if (active) {
+          setUser(null);
+          setLoading(false);
+        }
       },
     );
 
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const value = useMemo(() => ({
@@ -50,7 +74,19 @@ export function AuthProvider({ children }) {
       return nextUser;
     },
     sendPasswordReset: requestPasswordReset,
-    refreshUser: () => setUser(mapFirebaseUser(auth?.currentUser)),
+    refreshUser: async () => {
+      const mappedUser = mapFirebaseUser(auth?.currentUser);
+      if (!mappedUser) {
+        setUser(null);
+        return;
+      }
+      try {
+        const profile = await getUserProfile(mappedUser.uid);
+        setUser(profile ? { ...mappedUser, name: profile.name || mappedUser.name, photoURL: profile.photoURL || null } : mappedUser);
+      } catch {
+        setUser(mappedUser);
+      }
+    },
     signOut: async () => {
       await signOutCurrentUser();
       setUser(null);
