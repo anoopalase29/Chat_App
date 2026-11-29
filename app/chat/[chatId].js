@@ -5,7 +5,7 @@ import { ArrowLeft } from 'lucide-react-native';
 import { Avatar, Button, LoadingView, Screen } from '../../src/components';
 import { MessageBubble, MessageComposer } from '../../src/components/chat';
 import { useAuth } from '../../src/context/AuthContext';
-import { getConversationInfo } from '../../src/services/chatService';
+import { getConversationInfo, sendMessage, subscribeToMessages } from '../../src/services/chatService';
 import { getStoredJSON, removeStoredValue, setStoredJSON } from '../../src/services/storageService';
 import { useTheme } from '../../src/theme';
 import { fontWeight, radius, spacing, typography } from '../../src/theme/tokens';
@@ -27,14 +27,14 @@ function ChatHeader({ conversation }) {
   );
 }
 
-function EmptyMessages({ hasPreviousMessage }) {
+function EmptyMessages() {
   const { colors } = useTheme();
   return (
     <View style={styles.emptyWrap}>
       <View style={[styles.emptyIcon, { backgroundColor: colors.input }]}><Text style={{ fontSize: 25 }}>✦</Text></View>
-      <Text style={[styles.emptyTitle, { color: colors.text }]}>{hasPreviousMessage ? 'Message history is connecting' : 'A little hello goes a long way'}</Text>
+      <Text style={[styles.emptyTitle, { color: colors.text }]}>A little hello goes a long way</Text>
       <Text style={[styles.emptyDescription, { color: colors.textSecondary }]}>
-        {hasPreviousMessage ? 'Your conversation history will appear once message sync is connected.' : 'Your draft saves on this device while message delivery is being connected.'}
+        Send the first message to start this conversation.
       </Text>
     </View>
   );
@@ -55,6 +55,11 @@ export default function ChatScreen() {
   const [draftReady, setDraftReady] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [draftError, setDraftError] = useState('');
+  const [messages, setMessages] = useState([]);
+  const [messagesLoading, setMessagesLoading] = useState(true);
+  const [messagesError, setMessagesError] = useState('');
+  const [messageRetryCount, setMessageRetryCount] = useState(0);
+  const [sending, setSending] = useState(false);
 
   const loadConversation = useCallback(async (isActive) => {
     setLoading(true);
@@ -74,6 +79,32 @@ export default function ChatScreen() {
     loadConversation(() => active);
     return () => { active = false; };
   }, [loadConversation, retryCount]);
+
+  useEffect(() => {
+    let active = true;
+    setMessagesLoading(true);
+    setMessagesError('');
+    let unsubscribe;
+    try {
+      unsubscribe = subscribeToMessages(chatId, (items) => {
+        if (!active) return;
+        setMessages(items);
+        setMessagesLoading(false);
+      }, (error) => {
+        if (active) {
+          setMessagesError(error?.message || 'Could not load messages. Check your connection and retry.');
+          setMessagesLoading(false);
+        }
+      });
+    } catch (error) {
+      setMessagesError(error?.message || 'Could not load messages.');
+      setMessagesLoading(false);
+    }
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [chatId, messageRetryCount, user.uid]);
 
   useEffect(() => {
     let active = true;
@@ -105,6 +136,26 @@ export default function ChatScreen() {
     return () => clearTimeout(timer);
   }, [draft, draftKey, draftReady]);
 
+  const handleSend = async () => {
+    const messageText = draft.trim();
+    if (!messageText || sending || !conversation) return;
+    setSending(true);
+    setDraftError('');
+    try {
+      await sendMessage(chatId, user.uid, messageText);
+      setDraft('');
+      try {
+        await removeStoredValue(draftKey);
+      } catch {
+        setDraftError('Message sent, but the saved draft could not be cleared yet.');
+      }
+    } catch (error) {
+      setDraftError(error?.message || 'Message could not be sent. Your draft is still here; try again.');
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
     <Screen>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
@@ -117,13 +168,20 @@ export default function ChatScreen() {
             <Text accessibilityRole="alert" style={[styles.errorText, { color: colors.error }]}>{chatError}</Text>
             <Button title="Retry" variant="secondary" onPress={() => setRetryCount((count) => count + 1)} style={styles.retryButton} />
           </View>
+        ) : messagesLoading ? (
+          <LoadingView label="Loading messages…" />
+        ) : messagesError ? (
+          <View style={styles.errorWrap}>
+            <Text accessibilityRole="alert" style={[styles.errorText, { color: colors.error }]}>{messagesError}</Text>
+            <Button title="Retry messages" variant="secondary" onPress={() => setMessageRetryCount((count) => count + 1)} style={styles.retryButton} />
+          </View>
         ) : (
           <FlatList
             ref={listRef}
-            data={[]}
+            data={messages}
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => <MessageBubble message={item} isOwn={item.senderId === user.uid} />}
-            ListEmptyComponent={<EmptyMessages hasPreviousMessage={Boolean(conversation?.lastMessage)} />}
+            ListEmptyComponent={<EmptyMessages />}
             contentContainerStyle={styles.messageList}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -134,8 +192,10 @@ export default function ChatScreen() {
         <MessageComposer
           value={draft}
           onChangeText={setDraft}
-          enabled={false}
+          onSend={handleSend}
+          enabled={Boolean(conversation) && !loading && !chatError}
           savingDraft={savingDraft || !draftReady}
+          sending={sending}
           draftError={draftError}
         />
       </KeyboardAvoidingView>

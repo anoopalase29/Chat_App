@@ -1,8 +1,12 @@
 import {
+  addDoc,
   collection,
   doc,
   getDocs,
   getDoc,
+  limitToLast,
+  onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -24,27 +28,65 @@ export async function getUserConversations(uid) {
   );
   const snapshot = await getDocs(chatsQuery);
 
-  return snapshot.docs.map((chatSnapshot) => {
-    const data = chatSnapshot.data();
-    const participants = Array.isArray(data.participants) ? data.participants : [];
-    const otherUserId = participants.find((participantId) => participantId !== uid) || '';
-    const otherUser = data.participantProfiles?.[otherUserId] || {};
-    const lastMessage = data.lastMessage || null;
-    const unreadCounts = data.unreadCounts || {};
+  return snapshot.docs.map((chatSnapshot) => mapConversation(chatSnapshot, uid))
+    .sort((first, second) => getTime(second.lastMessageAt) - getTime(first.lastMessageAt));
+}
 
-    return {
-      id: chatSnapshot.id,
-      otherUserId,
-      otherUser: {
-        name: otherUser.name || 'Chat member',
-        photoURL: otherUser.photoURL || null,
-        online: Boolean(otherUser.online),
-      },
-      lastMessage,
-      lastMessageAt: data.lastMessageAt || null,
-      unreadCount: Number(unreadCounts[uid] || 0),
-    };
-  }).sort((first, second) => getTime(second.lastMessageAt) - getTime(first.lastMessageAt));
+function mapConversation(chatSnapshot, uid) {
+  const data = chatSnapshot.data();
+  const participants = Array.isArray(data.participants) ? data.participants : [];
+  const otherUserId = participants.find((participantId) => participantId !== uid) || '';
+  const otherUser = data.participantProfiles?.[otherUserId] || {};
+  const lastMessage = data.lastMessage || null;
+  const unreadCounts = data.unreadCounts || {};
+
+  return {
+    id: chatSnapshot.id,
+    otherUserId,
+    otherUser: {
+      name: otherUser.name || 'Chat member',
+      photoURL: otherUser.photoURL || null,
+      online: Boolean(otherUser.online),
+    },
+    lastMessage,
+    lastMessageAt: data.lastMessageAt || null,
+    unreadCount: Number(unreadCounts[uid] || 0),
+  };
+}
+
+export function subscribeToMessages(chatId, onMessages, onError) {
+  if (!chatId) throw new Error('This conversation link is missing information.');
+  const database = requireDatabase();
+  const messagesQuery = query(
+    collection(database, 'chats', chatId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limitToLast(100),
+  );
+  return onSnapshot(messagesQuery, { includeMetadataChanges: true }, (snapshot) => {
+    onMessages(snapshot.docs.map((messageSnapshot) => {
+      const message = messageSnapshot.data({ serverTimestamps: 'estimate' });
+      return {
+        id: messageSnapshot.id,
+        ...message,
+        timestamp: message.createdAt,
+        status: messageSnapshot.metadata.hasPendingWrites ? 'sending' : 'sent',
+      };
+    }));
+  }, onError);
+}
+
+export async function sendMessage(chatId, senderId, rawText) {
+  const text = typeof rawText === 'string' ? rawText.trim() : '';
+  if (!text) throw new Error('Write a message before sending.');
+  if (text.length > 4000) throw new Error('Messages can be up to 4,000 characters.');
+  if (!chatId || !senderId) throw new Error('Sign in and open a conversation before sending.');
+
+  const database = requireDatabase();
+  return addDoc(collection(database, 'chats', chatId, 'messages'), {
+    senderId,
+    text,
+    createdAt: serverTimestamp(),
+  });
 }
 
 export async function getConversationInfo(chatId, currentUserId) {

@@ -90,6 +90,17 @@ service cloud.firestore {
         && chat.data.participants[1] == otherUid;
     }
 
+    function validMessageCreate(chatId) {
+      let participants = get(chatPath(chatId)).data.participants;
+      return request.auth.uid in participants
+        && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt'])
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 4000
+        && request.resource.data.createdAt == request.time;
+    }
+
     match /users/{uid} {
       // Authenticated users can discover profiles; only owners can write their own profile.
       allow get, list: if signedIn();
@@ -118,6 +129,15 @@ service cloud.firestore {
     match /chats/{chatId} {
       allow get, list: if signedIn() && request.auth.uid in resource.data.participants;
       allow create: if signedIn() && validChatCreation(chatId);
+      allow update: if false;
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get, list: if signedIn()
+          && request.auth.uid in get(chatPath(chatId)).data.participants;
+        allow create: if signedIn() && validMessageCreate(chatId);
+        allow update, delete: if false;
+      }
     }
   }
 }

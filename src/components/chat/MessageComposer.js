@@ -4,9 +4,9 @@ import { Send } from 'lucide-react-native';
 import { useTheme } from '../../theme';
 import { fontWeight, radius, spacing, typography } from '../../theme/tokens';
 
-export function MessageComposer({ value, onChangeText, onSend, enabled = false, savingDraft = false, draftError = '' }) {
+export function MessageComposer({ value, onChangeText, onSend, enabled = false, savingDraft = false, sending = false, draftError = '' }) {
   const { colors } = useTheme();
-  const canSend = enabled && Boolean(value.trim());
+  const canSend = enabled && !sending && Boolean(value.trim());
 
   return (
     <View style={[styles.container, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
@@ -18,7 +18,7 @@ export function MessageComposer({ value, onChangeText, onSend, enabled = false, 
           placeholderTextColor={colors.textSecondary}
           multiline
           maxLength={4000}
-          editable={!enabled || !savingDraft}
+          editable={!sending}
           accessibilityLabel="Message draft"
           style={[styles.input, { color: colors.text, backgroundColor: colors.input }]}
         />
@@ -34,7 +34,7 @@ export function MessageComposer({ value, onChangeText, onSend, enabled = false, 
         </Pressable>
       </View>
       <Text style={[styles.helper, { color: draftError ? colors.error : colors.textSecondary }]} accessibilityRole={draftError ? 'alert' : undefined}>
-        {draftError || (savingDraft ? 'Saving draft…' : enabled ? ' ' : 'Drafts save on this device. Sending is connected in the next step.')}
+        {draftError || (sending ? 'Sending…' : savingDraft ? 'Saving draft…' : enabled ? 'Messages are private to this conversation.' : 'Drafts save on this device.')}
       </Text>
     </View>
   );
