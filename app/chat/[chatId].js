@@ -1,14 +1,162 @@
-import { Redirect, useLocalSearchParams } from 'expo-router';
-import { ActivityIndicator, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { ArrowLeft } from 'lucide-react-native';
+import { Avatar, Button, LoadingView, Screen } from '../../src/components';
+import { MessageBubble, MessageComposer } from '../../src/components/chat';
 import { useAuth } from '../../src/context/AuthContext';
+import { getConversationInfo } from '../../src/services/chatService';
+import { getStoredJSON, removeStoredValue, setStoredJSON } from '../../src/services/storageService';
 import { useTheme } from '../../src/theme';
+import { fontWeight, radius, spacing, typography } from '../../src/theme/tokens';
+
+function ChatHeader({ conversation }) {
+  const { colors } = useTheme();
+  const partner = conversation?.otherUser;
+  return (
+    <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Go back to chats" onPress={() => router.back()} style={styles.backButton}>
+        <ArrowLeft size={22} color={colors.text} />
+      </Pressable>
+      {partner ? <Avatar name={partner.name} uri={partner.photoURL} size={42} online={partner.online} /> : <View style={[styles.avatarPlaceholder, { backgroundColor: colors.input }]} />}
+      <View style={styles.headerInfo}>
+        <Text numberOfLines={1} style={[styles.partnerName, { color: colors.text }]}>{partner?.name || 'Conversation'}</Text>
+        <Text style={[styles.partnerStatus, { color: colors.textSecondary }]}>{partner?.online ? 'Online' : 'Direct conversation'}</Text>
+      </View>
+    </View>
+  );
+}
+
+function EmptyMessages({ hasPreviousMessage }) {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.emptyWrap}>
+      <View style={[styles.emptyIcon, { backgroundColor: colors.input }]}><Text style={{ fontSize: 25 }}>✦</Text></View>
+      <Text style={[styles.emptyTitle, { color: colors.text }]}>{hasPreviousMessage ? 'Message history is connecting' : 'A little hello goes a long way'}</Text>
+      <Text style={[styles.emptyDescription, { color: colors.textSecondary }]}>
+        {hasPreviousMessage ? 'Your conversation history will appear once message sync is connected.' : 'Your draft saves on this device while message delivery is being connected.'}
+      </Text>
+    </View>
+  );
+}
 
 export default function ChatScreen() {
-  const { chatId } = useLocalSearchParams();
-  const { user, loading } = useAuth();
   const { colors } = useTheme();
+  const { user } = useAuth();
+  const params = useLocalSearchParams();
+  const chatId = Array.isArray(params.chatId) ? params.chatId[0] : params.chatId;
+  const draftKey = useMemo(() => `chat-app:draft:${user.uid}:${chatId || 'missing-chat'}`, [user.uid, chatId]);
+  const listRef = useRef(null);
+  const [conversation, setConversation] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [chatError, setChatError] = useState('');
+  const [retryCount, setRetryCount] = useState(0);
+  const [draft, setDraft] = useState('');
+  const [draftReady, setDraftReady] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftError, setDraftError] = useState('');
 
-  if (loading) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}><ActivityIndicator color={colors.primary} /></View>;
-  if (!user) return <Redirect href="/(auth)/login" />;
-  return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}><Text style={{ color: colors.text }}>Conversation {chatId}</Text></View>;
+  const loadConversation = useCallback(async (isActive) => {
+    setLoading(true);
+    setChatError('');
+    try {
+      const result = await getConversationInfo(chatId, user.uid);
+      if (isActive()) setConversation(result);
+    } catch (error) {
+      if (isActive()) setChatError(error?.message || 'Could not open this conversation.');
+    } finally {
+      if (isActive()) setLoading(false);
+    }
+  }, [chatId, user.uid]);
+
+  useEffect(() => {
+    let active = true;
+    loadConversation(() => active);
+    return () => { active = false; };
+  }, [loadConversation, retryCount]);
+
+  useEffect(() => {
+    let active = true;
+    setDraftReady(false);
+    getStoredJSON(draftKey, { text: '' }).then((stored) => {
+      if (active) setDraft(typeof stored?.text === 'string' ? stored.text : '');
+    }).catch(() => {
+      if (active) setDraftError('Could not load the saved draft from this device.');
+    }).finally(() => {
+      if (active) setDraftReady(true);
+    });
+    return () => { active = false; };
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!draftReady) return undefined;
+    setDraftError('');
+    setSavingDraft(Boolean(draft.trim()));
+    const timer = setTimeout(async () => {
+      try {
+        if (draft.trim()) await setStoredJSON(draftKey, { text: draft, updatedAt: new Date().toISOString() });
+        else await removeStoredValue(draftKey);
+      } catch {
+        setDraftError('Draft could not be saved on this device. Keep the app open until it saves.');
+      } finally {
+        setSavingDraft(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [draft, draftKey, draftReady]);
+
+  return (
+    <Screen>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
+        <ChatHeader conversation={conversation} />
+
+        {loading ? (
+          <LoadingView label="Opening conversation…" />
+        ) : chatError ? (
+          <View style={styles.errorWrap}>
+            <Text accessibilityRole="alert" style={[styles.errorText, { color: colors.error }]}>{chatError}</Text>
+            <Button title="Retry" variant="secondary" onPress={() => setRetryCount((count) => count + 1)} style={styles.retryButton} />
+          </View>
+        ) : (
+          <FlatList
+            ref={listRef}
+            data={[]}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => <MessageBubble message={item} isOwn={item.senderId === user.uid} />}
+            ListEmptyComponent={<EmptyMessages hasPreviousMessage={Boolean(conversation?.lastMessage)} />}
+            contentContainerStyle={styles.messageList}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+          />
+        )}
+
+        <MessageComposer
+          value={draft}
+          onChangeText={setDraft}
+          enabled={false}
+          savingDraft={savingDraft || !draftReady}
+          draftError={draftError}
+        />
+      </KeyboardAvoidingView>
+    </Screen>
+  );
 }
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  header: { minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  backButton: { width: 38, height: 42, alignItems: 'center', justifyContent: 'center' },
+  avatarPlaceholder: { width: 42, height: 42, borderRadius: 21 },
+  headerInfo: { flex: 1, minWidth: 0 },
+  partnerName: { fontSize: typography.bodyLarge, fontWeight: fontWeight.bold },
+  partnerStatus: { fontSize: typography.caption, marginTop: 3 },
+  messageList: { flexGrow: 1, justifyContent: 'flex-end', paddingVertical: spacing.lg },
+  emptyWrap: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xxl, paddingVertical: spacing.xxxl },
+  emptyIcon: { width: 62, height: 62, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.lg },
+  emptyTitle: { fontSize: typography.titleSmall, fontWeight: fontWeight.bold, textAlign: 'center' },
+  emptyDescription: { fontSize: typography.footnote, lineHeight: 20, textAlign: 'center', marginTop: spacing.sm, maxWidth: 300 },
+  errorWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
+  errorText: { textAlign: 'center', lineHeight: 21, marginBottom: spacing.lg },
+  retryButton: { minWidth: 120 },
+});

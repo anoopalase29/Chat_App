@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDocs,
+  getDoc,
   query,
   runTransaction,
   serverTimestamp,
@@ -44,6 +45,29 @@ export async function getUserConversations(uid) {
       unreadCount: Number(unreadCounts[uid] || 0),
     };
   }).sort((first, second) => getTime(second.lastMessageAt) - getTime(first.lastMessageAt));
+}
+
+export async function getConversationInfo(chatId, currentUserId) {
+  if (!chatId || !currentUserId) throw new Error('This conversation link is missing information. Go back and open the chat again.');
+  const database = requireDatabase();
+  const snapshot = await getDoc(doc(database, 'chats', chatId));
+  if (!snapshot.exists()) throw new Error('This conversation no longer exists. Return to your chats and try again.');
+
+  const data = snapshot.data();
+  const participants = Array.isArray(data.participants) ? data.participants : [];
+  if (!participants.includes(currentUserId)) throw new Error('You are not a participant in this conversation.');
+  const otherUserId = participants.find((participantId) => participantId !== currentUserId);
+  const otherUser = data.participantProfiles?.[otherUserId] || {};
+  return {
+    id: snapshot.id,
+    otherUserId,
+    otherUser: {
+      name: otherUser.name || 'Chat member',
+      photoURL: otherUser.photoURL || null,
+      online: Boolean(otherUser.online),
+    },
+    lastMessage: data.lastMessage || null,
+  };
 }
 
 export async function getOrCreateConversation(currentUser, otherUser) {
