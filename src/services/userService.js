@@ -1,7 +1,8 @@
 import { updateProfile } from 'firebase/auth';
-import { collection, doc, endAt, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAt } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadString } from 'firebase/storage';
 import { auth, db, firebaseApp, storage } from './firebase';
+import { searchChatUsers } from './chatService';
 
 const MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -123,34 +124,5 @@ export async function saveUserProfile(uid, { name, photoAsset = null }) {
 }
 
 export async function searchUsers(searchTerm, currentUserId) {
-  requireUserServices();
-  const prefix = String(searchTerm || '').trim().toLowerCase();
-  if (prefix.length < 2) return [];
-
-  const users = collection(db, 'users');
-  const makePrefixQuery = (field) => query(
-    users,
-    orderBy(field),
-    startAt(prefix),
-    endAt(`${prefix}\uf8ff`),
-    limit(20),
-  );
-  const [nameSnapshot, emailSnapshot] = await Promise.all([
-    getDocs(makePrefixQuery('nameLower')),
-    getDocs(makePrefixQuery('emailLower')),
-  ]);
-
-  const matches = new Map();
-  [...nameSnapshot.docs, ...emailSnapshot.docs].forEach((snapshot) => {
-    if (snapshot.id === currentUserId) return;
-    const data = snapshot.data();
-    matches.set(snapshot.id, {
-      uid: snapshot.id,
-      name: data.name || 'Chat App member',
-      email: data.email || '',
-      photoURL: data.photoURL || null,
-    });
-  });
-
-  return [...matches.values()].sort((first, second) => first.name.localeCompare(second.name)).slice(0, 20);
+  return searchChatUsers(searchTerm, currentUserId);
 }

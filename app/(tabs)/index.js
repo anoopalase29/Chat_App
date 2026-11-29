@@ -52,6 +52,7 @@ export default function ChatsScreen() {
       unsubscribe = subscribeToUserConversations(user.uid, (results) => {
         if (!active) return;
         setConversations(results);
+        setError('');
         setLoading(false);
         setRefreshing(false);
       }, (loadError) => {

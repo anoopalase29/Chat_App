@@ -13,10 +13,6 @@ service cloud.firestore {
       return /databases/$(database)/documents/chats/$(chatId);
     }
 
-    function pairPath(firstUid, secondUid) {
-      return /databases/$(database)/documents/users/$(firstUid)/chatPairs/$(secondUid);
-    }
-
     function validUserDocument(uid) {
       return request.resource.data.keys().hasOnly([
         'uid', 'name', 'nameLower', 'email', 'emailLower', 'photoURL', 'createdAt', 'updatedAt'
@@ -34,149 +30,9 @@ service cloud.firestore {
       && request.resource.data.updatedAt == request.time;
     }
 
-    function profileMatchesUser(uid) {
-      let chatProfile = request.resource.data.participantProfiles[uid];
-      let userProfile = get(userPath(uid)).data;
-      return chatProfile is map
-        && chatProfile.keys().hasOnly(['name', 'photoURL'])
-        && chatProfile.name == userProfile.name
-        && chatProfile.photoURL == userProfile.photoURL;
-    }
-
-    function validChatCreation(chatId) {
-      let participants = request.resource.data.participants;
-      let profiles = request.resource.data.participantProfiles;
-      let unread = request.resource.data.unreadCounts;
-      let pairIndex = getAfter(pairPath(participants[0], participants[1]));
-      return request.resource.data.keys().hasOnly([
-          'participants', 'participantProfiles', 'unreadCounts', 'lastMessage',
-          'lastMessageAt', 'createdBy', 'createdAt', 'updatedAt'
-        ])
-        && participants is list
-        && participants.size() == 2
-        && participants[0] < participants[1]
-        && request.auth.uid in participants
-        && profiles is map
-        && profiles.keys().hasAll(participants)
-        && profiles.keys().hasOnly(participants)
-        && profileMatchesUser(participants[0])
-        && profileMatchesUser(participants[1])
-        && unread is map
-        && unread.keys().hasAll(participants)
-        && unread.keys().hasOnly(participants)
-        && unread[participants[0]] == 0
-        && unread[participants[1]] == 0
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.lastMessage == null
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.lastMessageAt == request.time
-        && request.resource.data.updatedAt == request.time
-        && pairIndex != null
-        && pairIndex.data.chatId == chatId;
-    }
-
-    function validPairIndexCreate(ownerUid, otherUid) {
-      let chatId = request.resource.data.chatId;
-      let chat = getAfter(chatPath(chatId));
-      return signedIn()
-        && ownerUid < otherUid
-        && request.auth.uid in [ownerUid, otherUid]
-        && request.resource.data.keys().hasOnly(['chatId', 'createdAt'])
-        && request.resource.data.createdAt == request.time
-        && chat != null
-        && chat.data.participants is list
-        && chat.data.participants.size() == 2
-        && chat.data.participants[0] == ownerUid
-        && chat.data.participants[1] == otherUid;
-    }
-
-    function messagePath(chatId, messageId) {
-      return /databases/$(database)/documents/chats/$(chatId)/messages/$(messageId);
-    }
-
-    function messageMatchesSummary(chatId, summary) {
-      let message = getAfter(messagePath(chatId, summary.messageId));
-      return message != null
-        && message.data.senderId == request.auth.uid
-        && message.data.text == summary.text
-        && message.data.createdAt == request.time
-        && message.data.readBy is list
-        && message.data.readBy.size() == 1
-        && request.auth.uid in message.data.readBy;
-    }
-
-    function validMessageSummaryUpdate(chatId) {
-      let summary = request.resource.data.lastMessage;
-      let participants = resource.data.participants;
-      let recipientUid = participants[0] == request.auth.uid ? participants[1] : participants[0];
-      let unread = request.resource.data.unreadCounts;
-      return request.auth.uid in participants
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'lastMessage', 'lastMessageAt', 'updatedAt', 'unreadCounts'
-        ])
-        && summary is map
-        && summary.keys().hasOnly(['text', 'senderId', 'messageId'])
-        && summary.senderId == request.auth.uid
-        && summary.text is string
-        && summary.text.size() > 0
-        && summary.text.size() <= 4000
-        && summary.messageId is string
-        && messageMatchesSummary(chatId, summary)
-        && request.resource.data.lastMessageAt == request.time
-        && request.resource.data.updatedAt == request.time
-        && unread is map
-        && unread.keys().hasAll(participants)
-        && unread.keys().hasOnly(participants)
-        && unread[request.auth.uid] == 0
-        && unread[recipientUid] == resource.data.unreadCounts[recipientUid] + 1;
-    }
-
-    function validChatReadReceiptUpdate() {
-      let participants = resource.data.participants;
-      let otherUid = participants[0] == request.auth.uid ? participants[1] : participants[0];
-      let unread = request.resource.data.unreadCounts;
-      return request.auth.uid in participants
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unreadCounts', 'updatedAt'])
-        && request.resource.data.updatedAt == request.time
-        && unread is map
-        && unread.keys().hasAll(participants)
-        && unread.keys().hasOnly(participants)
-        && unread[request.auth.uid] == 0
-        && unread[otherUid] == resource.data.unreadCounts[otherUid];
-    }
-
-    function validMessageCreate(chatId) {
-      let participants = get(chatPath(chatId)).data.participants;
-      return request.auth.uid in participants
-        && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt', 'readBy'])
-        && request.resource.data.senderId == request.auth.uid
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0
-        && request.resource.data.text.size() <= 4000
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.readBy is list
-        && request.resource.data.readBy.size() == 1
-        && request.auth.uid in request.resource.data.readBy;
-    }
-
-    function validMessageReadReceiptUpdate(chatId) {
-      let participants = get(chatPath(chatId)).data.participants;
-      let previousReads = ('readBy' in resource.data) ? resource.data.readBy : [];
-      let nextReads = request.resource.data.readBy;
-      return request.auth.uid in participants
-        && resource.data.senderId != request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
-        && previousReads is list
-        && nextReads is list
-        && !(request.auth.uid in previousReads)
-        && nextReads.hasAll(previousReads)
-        && request.auth.uid in nextReads
-        && nextReads.size() == previousReads.size() + 1;
-    }
-
     match /users/{uid} {
-      // Authenticated users can discover profiles; only owners can write their own profile.
-      allow get, list: if signedIn();
+      // Only owners may read profile documents; discovery returns limited fields from the authenticated server API.
+      allow get, list: if signedIn() && request.auth.uid == uid;
       allow create: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.email == request.auth.token.email
@@ -194,25 +50,18 @@ service cloud.firestore {
       match /chatPairs/{otherUid} {
         allow get: if signedIn() && request.auth.uid in [uid, otherUid];
         allow list: if false;
-        allow create: if validPairIndexCreate(uid, otherUid);
-        allow update, delete: if false;
+        allow create, update, delete: if false;
       }
     }
 
     match /chats/{chatId} {
       allow get, list: if signedIn() && request.auth.uid in resource.data.participants;
-      allow create: if signedIn() && validChatCreation(chatId);
-      allow update: if signedIn()
-        && request.auth.uid in resource.data.participants
-        && (validMessageSummaryUpdate(chatId) || validChatReadReceiptUpdate());
-      allow delete: if false;
+      allow create, update, delete: if false;
 
       match /messages/{messageId} {
         allow get, list: if signedIn()
           && request.auth.uid in get(chatPath(chatId)).data.participants;
-        allow create: if signedIn() && validMessageCreate(chatId);
-        allow update: if signedIn() && validMessageReadReceiptUpdate(chatId);
-        allow delete: if false;
+        allow create, update, delete: if false;
       }
     }
   }

@@ -26,3 +26,15 @@ export function formatChatTime(value) {
   if (isYesterday) return 'Yesterday';
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
+
+export function formatChatDate(value) {
+  if (!value) return '';
+  const date = typeof value.toDate === 'function' ? value.toDate() : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return 'Today';
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+}

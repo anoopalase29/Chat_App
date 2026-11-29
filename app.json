@@ -15,7 +15,8 @@
           "cameraPermission": "Allow Chat App to take a profile picture or share a photo in a conversation.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-notifications"
     ],
     "ios": {
       "supportsTablet": true,

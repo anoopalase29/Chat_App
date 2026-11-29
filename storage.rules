@@ -10,5 +10,21 @@ service firebase.storage {
         && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType == 'image/jpeg';
     }
+
+    match /users/{uid}/chats/{chatId}/{fileName} {
+      function isChatParticipant() {
+        return request.auth != null
+          && request.auth.uid in firestore.get(/databases/(default)/documents/chats/$(chatId)).data.participants;
+      }
+
+      allow read: if isChatParticipant();
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && isChatParticipant()
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow update, delete: if false;
+    }
   }
 }

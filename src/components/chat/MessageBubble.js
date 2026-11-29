@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { Check, CheckCheck, Clock3, CircleAlert } from 'lucide-react-native';
 import { useTheme } from '../../theme';
 import { fontWeight, radius, spacing, typography } from '../../theme/tokens';
@@ -20,7 +20,11 @@ export function MessageBubble({ message, isOwn }) {
   return (
     <View style={[styles.row, { justifyContent: isOwn ? 'flex-end' : 'flex-start' }]}>
       <View style={[styles.bubble, { backgroundColor, borderBottomRightRadius: isOwn ? radius.xs : radius.lg, borderBottomLeftRadius: isOwn ? radius.lg : radius.xs }]}>
-        <Text style={[styles.message, { color: foregroundColor }]}>{message.text}</Text>
+        {message.type === 'image' && message.imageUrl ? (
+          <Image source={{ uri: message.imageUrl }} style={styles.image} resizeMode="cover" accessibilityLabel="Shared photo" />
+        ) : null}
+        {message.text ? <Text style={[styles.message, { color: foregroundColor }]}>{message.text}</Text> : null}
+        {message.type === 'image' && !message.imageUrl ? <Text style={[styles.message, { color: foregroundColor }]}>Photo unavailable</Text> : null}
         <View style={styles.meta}>
           <Text style={[styles.time, { color: statusColor }]}>{formatChatTime(message.timestamp)}</Text>
           {StatusIcon ? <StatusIcon size={13} color={statusColor} strokeWidth={2.3} /> : null}
@@ -35,6 +39,7 @@ const styles = StyleSheet.create({
   row: { width: '100%', flexDirection: 'row', paddingHorizontal: spacing.lg, marginVertical: spacing.xs },
   bubble: { maxWidth: '84%', paddingHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.sm, borderRadius: radius.lg },
   message: { fontSize: typography.body, lineHeight: 21, flexShrink: 1 },
+  image: { width: 240, height: 190, borderRadius: radius.md, marginBottom: spacing.xs, maxWidth: '100%' },
   meta: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.xs, marginTop: spacing.xs },
   time: { fontSize: 10 },
   status: { fontSize: 10, fontWeight: fontWeight.medium },

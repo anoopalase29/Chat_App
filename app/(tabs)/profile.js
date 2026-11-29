@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { Settings2 } from 'lucide-react-native';
 import { Camera, ImagePlus, RefreshCw } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Avatar, Button, InputField, LoadingView, Screen } from '../../src/components';
@@ -124,7 +126,12 @@ export default function ProfileScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={[styles.heading, { color: colors.text }]}>Your profile</Text>
+        <View style={styles.headingRow}>
+          <Text style={[styles.heading, { color: colors.text }]}>Your profile</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open settings" onPress={() => router.push('/settings')} style={[styles.settingsButton, { backgroundColor: colors.surface }]}>
+            <Settings2 size={20} color={colors.text} />
+          </Pressable>
+        </View>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Make it easy for your people to recognize you.</Text>
 
         <View style={[styles.photoCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -169,6 +176,8 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.lg, paddingTop: spacing.xl, paddingBottom: spacing.xxxl },
   heading: { fontSize: typography.display, fontWeight: fontWeight.heavy, letterSpacing: -1 },
+  headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  settingsButton: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   subtitle: { fontSize: typography.body, lineHeight: 22, marginTop: spacing.xs, marginBottom: spacing.xl },
   photoCard: { borderWidth: 1, borderRadius: radius.lg, padding: spacing.lg, marginBottom: spacing.lg },
   photoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },

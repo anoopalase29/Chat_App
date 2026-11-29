@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, FlatList, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Avatar, Button, LoadingView, Screen } from '../../src/components';
 import { MessageBubble, MessageComposer } from '../../src/components/chat';
 import { useAuth } from '../../src/context/AuthContext';
-import { getConversationInfo, markConversationRead, markMessagesRead, sendMessage, subscribeToMessages } from '../../src/services/chatService';
+import { getConversationInfo, markConversationRead, sendMessage, setPresence, subscribeToMessages } from '../../src/services/chatService';
+import { uploadChatImage } from '../../src/services/mediaService';
 import { getStoredJSON, removeStoredValue, setStoredJSON } from '../../src/services/storageService';
 import { useTheme } from '../../src/theme';
 import { fontWeight, radius, spacing, typography } from '../../src/theme/tokens';
+import { formatChatDate } from '../../src/utils/chatFormatting';
 
 function ChatHeader({ conversation }) {
   const { colors } = useTheme();
@@ -60,25 +63,29 @@ export default function ChatScreen() {
   const [messagesError, setMessagesError] = useState('');
   const [messageRetryCount, setMessageRetryCount] = useState(0);
   const [sending, setSending] = useState(false);
+  const [attachment, setAttachment] = useState(null);
+  const [mediaBusy, setMediaBusy] = useState(false);
   const screenFocusedRef = useRef(false);
-  const messagesRef = useRef([]);
-
-  useEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
     screenFocusedRef.current = true;
-    Promise.all([
-      markConversationRead(chatId, user.uid),
-      markMessagesRead(chatId, user.uid, messagesRef.current),
-    ]).catch((error) => {
+    const syncPresence = (appState) => {
+      const activeChatId = appState === 'active' ? chatId : null;
+      setPresence(user.uid, activeChatId, appState).catch(() => {});
+    };
+    const initialAppState = AppState.currentState || 'active';
+    syncPresence(initialAppState);
+    const appStateSubscription = AppState.addEventListener('change', syncPresence);
+    markConversationRead(chatId, user.uid).catch((error) => {
       if (active) setMessagesError(error?.message || 'Read status could not be updated.');
     });
     return () => {
       active = false;
       screenFocusedRef.current = false;
+      appStateSubscription.remove();
+      const currentAppState = AppState.currentState || 'active';
+      setPresence(user.uid, null, currentAppState).catch(() => {});
     };
   }, [chatId, user.uid]));
 
@@ -110,12 +117,10 @@ export default function ChatScreen() {
       unsubscribe = subscribeToMessages(chatId, (items) => {
         if (!active) return;
         setMessages(items);
+        setMessagesError('');
         setMessagesLoading(false);
         if (screenFocusedRef.current) {
-          Promise.all([
-            markConversationRead(chatId, user.uid),
-            markMessagesRead(chatId, user.uid, items),
-          ]).catch((error) => {
+          markConversationRead(chatId, user.uid).catch((error) => {
             if (active) setMessagesError(error?.message || 'Messages loaded, but read status could not be updated.');
           });
         }
@@ -134,6 +139,48 @@ export default function ChatScreen() {
       if (unsubscribe) unsubscribe();
     };
   }, [chatId, messageRetryCount, user.uid]);
+
+  const chooseImage = async (source) => {
+    setMediaBusy(true);
+    try {
+      const permission = source === 'camera'
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        const feature = source === 'camera' ? 'camera' : 'photo library';
+        const message = permission.canAskAgain
+          ? `Allow access to your ${feature} to attach a photo.`
+          : `Access to your ${feature} is turned off. Enable it in Settings to attach a photo.`;
+        Alert.alert('Permission needed', message, permission.canAskAgain
+          ? [{ text: 'OK' }]
+          : [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) }]);
+        return;
+      }
+
+      const options = { mediaTypes: ['images'], allowsEditing: false, quality: 0.75, base64: true };
+      const result = source === 'camera'
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
+      if (result.canceled) return;
+      const asset = result.assets?.[0];
+      if (!asset?.uri || !asset.base64) {
+        Alert.alert('Photo unavailable', 'This photo could not be prepared. Choose another image and retry.');
+        return;
+      }
+      setAttachment(asset);
+      setDraftError('');
+    } catch (error) {
+      Alert.alert('Could not open photos', error?.message || 'Check permissions and try again.');
+    } finally {
+      setMediaBusy(false);
+    }
+  };
+
+  const chooseAttachment = () => Alert.alert('Attach a photo', 'Take a new photo or choose one from your library.', [
+    { text: 'Take photo', onPress: () => chooseImage('camera') },
+    { text: 'Photo library', onPress: () => chooseImage('library') },
+    { text: 'Cancel', style: 'cancel' },
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -167,12 +214,18 @@ export default function ChatScreen() {
 
   const handleSend = async () => {
     const messageText = draft.trim();
-    if (!messageText || sending || !conversation) return;
+    if ((!messageText && !attachment) || sending || !conversation) return;
     setSending(true);
     setDraftError('');
     try {
-      await sendMessage(chatId, user.uid, messageText);
+      let imagePath = attachment?.storagePath || null;
+      if (attachment && !imagePath) {
+        imagePath = await uploadChatImage(user.uid, chatId, attachment);
+        setAttachment((current) => current ? { ...current, storagePath: imagePath } : current);
+      }
+      await sendMessage(chatId, user.uid, messageText, { imagePath });
       setDraft('');
+      setAttachment(null);
       try {
         await removeStoredValue(draftKey);
       } catch {
@@ -209,11 +262,20 @@ export default function ChatScreen() {
             ref={listRef}
             data={messages}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => {
+            renderItem={({ item, index }) => {
               const isOwn = item.senderId === user.uid;
               const isRead = isOwn && item.readBy?.includes(conversation?.otherUserId);
               const displayedMessage = isRead && item.status === 'sent' ? { ...item, status: 'read' } : item;
-              return <MessageBubble message={displayedMessage} isOwn={isOwn} />;
+              const itemDate = new Date(item.timestamp || 0).toDateString();
+              const previousDate = index > 0 ? new Date(messages[index - 1].timestamp || 0).toDateString() : '';
+              return (
+                <View>
+                  {index === 0 || itemDate !== previousDate ? (
+                    <View style={styles.dateDivider}><Text style={[styles.dateLabel, { color: colors.textSecondary }]}>{formatChatDate(item.timestamp)}</Text></View>
+                  ) : null}
+                  <MessageBubble message={displayedMessage} isOwn={isOwn} />
+                </View>
+              );
             }}
             ListEmptyComponent={<EmptyMessages />}
             contentContainerStyle={styles.messageList}
@@ -231,6 +293,9 @@ export default function ChatScreen() {
           savingDraft={savingDraft || !draftReady}
           sending={sending}
           draftError={draftError}
+          attachment={attachment}
+          onChooseAttachment={chooseAttachment}
+          onRemoveAttachment={() => setAttachment(null)}
         />
       </KeyboardAvoidingView>
     </Screen>
@@ -246,6 +311,8 @@ const styles = StyleSheet.create({
   partnerName: { fontSize: typography.bodyLarge, fontWeight: fontWeight.bold },
   partnerStatus: { fontSize: typography.caption, marginTop: 3 },
   messageList: { flexGrow: 1, justifyContent: 'flex-end', paddingVertical: spacing.lg },
+  dateDivider: { alignItems: 'center', paddingVertical: spacing.md },
+  dateLabel: { fontSize: typography.caption, fontWeight: fontWeight.medium },
   emptyWrap: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xxl, paddingVertical: spacing.xxxl },
   emptyIcon: { width: 62, height: 62, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.lg },
   emptyTitle: { fontSize: typography.titleSmall, fontWeight: fontWeight.bold, textAlign: 'center' },

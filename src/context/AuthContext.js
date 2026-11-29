@@ -9,6 +9,8 @@ import {
   signOutCurrentUser,
 } from '../services/authService';
 import { ensureUserProfile, getUserProfile } from '../services/userService';
+import { clearPresence } from '../services/chatService';
+import { disableMessageNotifications } from '../services/notificationService';
 
 const AuthContext = createContext(null);
 
@@ -88,6 +90,12 @@ export function AuthProvider({ children }) {
       }
     },
     signOut: async () => {
+      if (user?.uid) {
+        await Promise.all([
+          disableMessageNotifications(user.uid).catch(() => {}),
+          clearPresence(user.uid).catch(() => {}),
+        ]);
+      }
       await signOutCurrentUser();
       setUser(null);
     },
