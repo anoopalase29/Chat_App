@@ -50,6 +50,7 @@ export function AuthProvider({ children }) {
       return nextUser;
     },
     sendPasswordReset: requestPasswordReset,
+    refreshUser: () => setUser(mapFirebaseUser(auth?.currentUser)),
     signOut: async () => {
       await signOutCurrentUser();
       setUser(null);

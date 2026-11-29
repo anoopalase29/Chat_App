@@ -1,11 +1,13 @@
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
 } from 'firebase/auth';
 import { requireFirebaseAuth } from './firebase';
+import { createUserProfile } from './userService';
 
 const authErrorMessages = {
   'auth/email-already-in-use': 'An account already exists with this email.',
@@ -53,7 +55,22 @@ export async function createAccount({ name, email, password }) {
     const auth = requireFirebaseAuth();
     const result = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
     await updateProfile(result.user, { displayName: name.trim() });
-    return mapFirebaseUser(result.user);
+    const user = mapFirebaseUser(result.user);
+    try {
+      await createUserProfile(user);
+    } catch (profileError) {
+      try {
+        await deleteUser(result.user);
+      } catch {
+        const rollbackError = new Error('Your account was created, but its profile could not be saved. Try signing in again.');
+        rollbackError.code = 'profile/create-failed';
+        throw rollbackError;
+      }
+      const setupError = new Error('Could not save your profile. Check Firestore setup and security rules, then try again.');
+      setupError.code = profileError?.code || 'profile/create-failed';
+      throw setupError;
+    }
+    return user;
   } catch (error) {
     throw normalizeAuthError(error);
   }

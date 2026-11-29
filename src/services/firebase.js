@@ -1,7 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { decode } from 'base-64';
 import { Platform } from 'react-native';
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, getReactNativePersistence, initializeAuth } from 'firebase/auth';
+
+if (typeof global.atob === 'undefined') global.atob = decode;
+import { getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 
 export const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || '',
@@ -45,7 +50,10 @@ if (isFirebaseConfigured) {
   }
 }
 
-export { auth, firebaseApp };
+const db = firebaseApp ? getFirestore(firebaseApp) : null;
+const storage = firebaseApp ? getStorage(firebaseApp) : null;
+
+export { auth, db, firebaseApp, storage };
 
 export function requireFirebaseAuth() {
   if (!isFirebaseConfigured || !auth) {
