@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { ArrowUpRight, MessageCircle, Search } from 'lucide-react-native';
 import { Avatar, Button, EmptyState, LoadingView, Screen } from '../../src/components';
 import { useAuth } from '../../src/context/AuthContext';
-import { getUserConversations } from '../../src/services/chatService';
+import { getUserConversations, subscribeToUserConversations } from '../../src/services/chatService';
 import { useTheme } from '../../src/theme';
 import { fontWeight, radius, shadows, spacing, typography } from '../../src/theme/tokens';
 import { formatChatTime, getMessagePreview } from '../../src/utils/chatFormatting';
@@ -44,31 +44,44 @@ export default function ChatsScreen() {
   const [error, setError] = useState('');
   const [retryCount, setRetryCount] = useState(0);
 
-  const loadConversations = useCallback(async (isActive) => {
-    setError('');
-    try {
-      const results = await getUserConversations(user.uid);
-      if (isActive()) setConversations(results);
-    } catch (loadError) {
-      if (isActive()) setError(loadError?.message || 'Could not load your conversations. Check your connection and retry.');
-    } finally {
-      if (isActive()) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, [user.uid]);
-
   useEffect(() => {
     let active = true;
-    loadConversations(() => active);
-    return () => { active = false; };
-  }, [loadConversations, retryCount]);
+    setError('');
+    let unsubscribe;
+    try {
+      unsubscribe = subscribeToUserConversations(user.uid, (results) => {
+        if (!active) return;
+        setConversations(results);
+        setLoading(false);
+        setRefreshing(false);
+      }, (loadError) => {
+        if (!active) return;
+        setError(loadError?.message || 'Could not load your conversations. Check your connection and retry.');
+        setLoading(false);
+        setRefreshing(false);
+      });
+    } catch (loadError) {
+      setError(loadError?.message || 'Could not load your conversations.');
+      setLoading(false);
+    }
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [user.uid, retryCount]);
 
-  const refresh = () => {
+  const refresh = useCallback(async () => {
     setRefreshing(true);
-    loadConversations(() => true);
-  };
+    try {
+      const results = await getUserConversations(user.uid);
+      setConversations(results);
+      setError('');
+    } catch (loadError) {
+      setError(loadError?.message || 'Could not refresh your conversations.');
+    } finally {
+      setRefreshing(false);
+    }
+  }, [user.uid]);
 
   const listHeader = (
     <View>

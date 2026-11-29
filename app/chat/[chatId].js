@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { Avatar, Button, LoadingView, Screen } from '../../src/components';
 import { MessageBubble, MessageComposer } from '../../src/components/chat';
 import { useAuth } from '../../src/context/AuthContext';
-import { getConversationInfo, sendMessage, subscribeToMessages } from '../../src/services/chatService';
+import { getConversationInfo, markConversationRead, markMessagesRead, sendMessage, subscribeToMessages } from '../../src/services/chatService';
 import { getStoredJSON, removeStoredValue, setStoredJSON } from '../../src/services/storageService';
 import { useTheme } from '../../src/theme';
 import { fontWeight, radius, spacing, typography } from '../../src/theme/tokens';
@@ -60,6 +60,27 @@ export default function ChatScreen() {
   const [messagesError, setMessagesError] = useState('');
   const [messageRetryCount, setMessageRetryCount] = useState(0);
   const [sending, setSending] = useState(false);
+  const screenFocusedRef = useRef(false);
+  const messagesRef = useRef([]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    screenFocusedRef.current = true;
+    Promise.all([
+      markConversationRead(chatId, user.uid),
+      markMessagesRead(chatId, user.uid, messagesRef.current),
+    ]).catch((error) => {
+      if (active) setMessagesError(error?.message || 'Read status could not be updated.');
+    });
+    return () => {
+      active = false;
+      screenFocusedRef.current = false;
+    };
+  }, [chatId, user.uid]));
 
   const loadConversation = useCallback(async (isActive) => {
     setLoading(true);
@@ -90,6 +111,14 @@ export default function ChatScreen() {
         if (!active) return;
         setMessages(items);
         setMessagesLoading(false);
+        if (screenFocusedRef.current) {
+          Promise.all([
+            markConversationRead(chatId, user.uid),
+            markMessagesRead(chatId, user.uid, items),
+          ]).catch((error) => {
+            if (active) setMessagesError(error?.message || 'Messages loaded, but read status could not be updated.');
+          });
+        }
       }, (error) => {
         if (active) {
           setMessagesError(error?.message || 'Could not load messages. Check your connection and retry.');
@@ -180,7 +209,12 @@ export default function ChatScreen() {
             ref={listRef}
             data={messages}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <MessageBubble message={item} isOwn={item.senderId === user.uid} />}
+            renderItem={({ item }) => {
+              const isOwn = item.senderId === user.uid;
+              const isRead = isOwn && item.readBy?.includes(conversation?.otherUserId);
+              const displayedMessage = isRead && item.status === 'sent' ? { ...item, status: 'read' } : item;
+              return <MessageBubble message={displayedMessage} isOwn={isOwn} />;
+            }}
             ListEmptyComponent={<EmptyMessages />}
             contentContainerStyle={styles.messageList}
             keyboardShouldPersistTaps="handled"

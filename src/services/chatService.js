@@ -1,5 +1,4 @@
 import {
-  addDoc,
   collection,
   doc,
   getDocs,
@@ -54,6 +53,17 @@ function mapConversation(chatSnapshot, uid) {
   };
 }
 
+export function subscribeToUserConversations(uid, onConversations, onError) {
+  if (!uid) throw new Error('Sign in to load your conversations.');
+  const database = requireDatabase();
+  const chatsQuery = query(collection(database, 'chats'), where('participants', 'array-contains', uid));
+  return onSnapshot(chatsQuery, (snapshot) => {
+    const conversations = snapshot.docs.map((chatSnapshot) => mapConversation(chatSnapshot, uid))
+      .sort((first, second) => getTime(second.lastMessageAt) - getTime(first.lastMessageAt));
+    onConversations(conversations);
+  }, onError);
+}
+
 export function subscribeToMessages(chatId, onMessages, onError) {
   if (!chatId) throw new Error('This conversation link is missing information.');
   const database = requireDatabase();
@@ -82,10 +92,76 @@ export async function sendMessage(chatId, senderId, rawText) {
   if (!chatId || !senderId) throw new Error('Sign in and open a conversation before sending.');
 
   const database = requireDatabase();
-  return addDoc(collection(database, 'chats', chatId, 'messages'), {
-    senderId,
-    text,
-    createdAt: serverTimestamp(),
+  const chatRef = doc(database, 'chats', chatId);
+  const messageRef = doc(collection(database, 'chats', chatId, 'messages'));
+  return runTransaction(database, async (transaction) => {
+    const chatSnapshot = await transaction.get(chatRef);
+    if (!chatSnapshot.exists()) throw new Error('This conversation no longer exists.');
+    const chat = chatSnapshot.data();
+    if (!Array.isArray(chat.participants) || !chat.participants.includes(senderId)) {
+      throw new Error('You are not a participant in this conversation.');
+    }
+    const recipientId = chat.participants.find((participantId) => participantId !== senderId);
+    if (!recipientId) throw new Error('This conversation has no other participant.');
+    const unreadCounts = { ...(chat.unreadCounts || {}) };
+    unreadCounts[senderId] = 0;
+    unreadCounts[recipientId] = (Number(unreadCounts[recipientId]) || 0) + 1;
+
+    transaction.set(messageRef, {
+      senderId,
+      text,
+      createdAt: serverTimestamp(),
+      readBy: [senderId],
+    });
+    transaction.update(chatRef, {
+      lastMessage: { text, senderId, messageId: messageRef.id },
+      lastMessageAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      unreadCounts,
+    });
+    return { id: messageRef.id };
+  });
+}
+
+export async function markMessagesRead(chatId, userId, messages) {
+  if (!chatId || !userId || !Array.isArray(messages)) return;
+  const unreadMessages = messages.filter((message) => (
+    message.senderId !== userId
+    && (!Array.isArray(message.readBy) || !message.readBy.includes(userId))
+  ));
+  if (!unreadMessages.length) return;
+
+  const database = requireDatabase();
+  const messageRefs = unreadMessages.map((message) => doc(database, 'chats', chatId, 'messages', message.id));
+  return runTransaction(database, async (transaction) => {
+    const snapshots = await Promise.all(messageRefs.map((messageRef) => transaction.get(messageRef)));
+    let updatedCount = 0;
+    snapshots.forEach((snapshot, index) => {
+      if (!snapshot.exists()) return;
+      const data = snapshot.data();
+      const readBy = Array.isArray(data.readBy) ? data.readBy : [];
+      if (data.senderId === userId || readBy.includes(userId)) return;
+      transaction.update(messageRefs[index], { readBy: [...readBy, userId] });
+      updatedCount += 1;
+    });
+    return updatedCount;
+  });
+}
+
+export async function markConversationRead(chatId, userId) {
+  if (!chatId || !userId) return;
+  const database = requireDatabase();
+  const chatRef = doc(database, 'chats', chatId);
+  await runTransaction(database, async (transaction) => {
+    const chatSnapshot = await transaction.get(chatRef);
+    if (!chatSnapshot.exists()) return;
+    const chat = chatSnapshot.data();
+    if (!Array.isArray(chat.participants) || !chat.participants.includes(userId)) return;
+    if (!Number(chat.unreadCounts?.[userId])) return;
+    transaction.update(chatRef, {
+      unreadCounts: { ...chat.unreadCounts, [userId]: 0 },
+      updatedAt: serverTimestamp(),
+    });
   });
 }
 

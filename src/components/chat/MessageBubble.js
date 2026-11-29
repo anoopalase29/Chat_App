@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Check, Clock3, CircleAlert } from 'lucide-react-native';
+import { Check, CheckCheck, Clock3, CircleAlert } from 'lucide-react-native';
 import { useTheme } from '../../theme';
 import { fontWeight, radius, spacing, typography } from '../../theme/tokens';
 import { formatChatTime } from '../../utils/chatFormatting';
@@ -14,6 +14,7 @@ export function MessageBubble({ message, isOwn }) {
   let StatusIcon = null;
   if (isOwn && message.status === 'sending') StatusIcon = Clock3;
   if (isOwn && message.status === 'sent') StatusIcon = Check;
+  if (isOwn && message.status === 'read') StatusIcon = CheckCheck;
   if (isOwn && message.status === 'failed') StatusIcon = CircleAlert;
 
   return (
@@ -23,7 +24,7 @@ export function MessageBubble({ message, isOwn }) {
         <View style={styles.meta}>
           <Text style={[styles.time, { color: statusColor }]}>{formatChatTime(message.timestamp)}</Text>
           {StatusIcon ? <StatusIcon size={13} color={statusColor} strokeWidth={2.3} /> : null}
-          {isOwn && message.status ? <Text style={[styles.status, { color: statusColor }]}>{message.status === 'failed' ? 'Failed' : message.status === 'sending' ? 'Sending' : 'Sent'}</Text> : null}
+          {isOwn && message.status ? <Text style={[styles.status, { color: statusColor }]}>{message.status === 'failed' ? 'Failed' : message.status === 'sending' ? 'Sending' : message.status === 'read' ? 'Read' : 'Sent'}</Text> : null}
         </View>
       </View>
     </View>
