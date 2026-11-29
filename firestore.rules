@@ -35,5 +35,10 @@ service cloud.firestore {
         && validUserDocument(uid);
       allow delete: if false;
     }
+
+    match /chats/{chatId} {
+      // Chat documents are visible only to their listed participants.
+      allow get, list: if signedIn() && request.auth.uid in resource.data.participants;
+    }
   }
 }
